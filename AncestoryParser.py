@@ -37,20 +37,37 @@ def process_file(file_contents, file_id):
     soup = BeautifulSoup(file_contents, 'html.parser')
 
     # Name
-    person_name = str(soup.body.main.div.b)
-    person_name = person_name.strip('<b/>')
+    person_name = soup.body.main.div.b.get_text().strip()
 
     # Init object
     p = Person(file_id)
     p.name = person_name
 
     # Birth date and place
-    person_birth_date_search = re.search('born\s+([\d\w]{2,15})\s+in\s+([\w\s,.]{2,20})\s+(and)\s+died\s+([\d\w]{2,15})\s+in\s+([\w\s,]{2,30}).', soup.body.main.div.text)
-    if person_birth_date_search is not None:
-        p.birthDate = str(person_birth_date_search.group(1))
-        p.birthPlace = str(person_birth_date_search.group(2)).strip(',')
-        p.deathDate = str(person_birth_date_search.group(4))
-        p.deathPlace = str(person_birth_date_search.group(5))
+    text_content = soup.body.main.div.get_text()
+
+    # Try verbose format first: "born DATE in PLACE and died DATE in PLACE"
+    verbose_pattern = re.search(r'born\s+([^,]+?)\s+in\s+([^,]+?)\s+and\s+died\s+([^,]+?)\s+in\s+(.+?)\.', text_content)
+    if verbose_pattern:
+        p.birthDate = verbose_pattern.group(1).strip()
+        p.birthPlace = verbose_pattern.group(2).strip()
+        p.deathDate = verbose_pattern.group(3).strip()
+        p.deathPlace = verbose_pattern.group(4).strip()
+    else:
+        # Try abbreviated format: "b. DATE" and "d. DATE"
+        # Match birth: b. DATE, PLACE or just b. DATE
+        birth_pattern = re.search(r'b\.\s+([^,]+?)(?:,\s+([^,]+?))?(?=,\s+d\.|\.)', text_content)
+        if birth_pattern:
+            p.birthDate = birth_pattern.group(1).strip()
+            if birth_pattern.group(2):
+                p.birthPlace = birth_pattern.group(2).strip()
+
+        # Match death: d. DATE, PLACE or just d. DATE
+        death_pattern = re.search(r'd\.\s+([^,]+?)(?:,\s+(.+?))?\.', text_content)
+        if death_pattern:
+            p.deathDate = death_pattern.group(1).strip()
+            if death_pattern.group(2):
+                p.deathPlace = death_pattern.group(2).strip()
 
     return p
 
@@ -59,7 +76,19 @@ def process_file(file_contents, file_id):
 
 def transform_name(name):
     '''Transform a name into the proper format for writing to GEDCOM'''
-    return re.sub(' ', ' /', name)
+    # GEDCOM format is: Given Names /Surname/
+    # Assume the last word is the surname
+    parts = name.strip().split()
+    if len(parts) == 0:
+        return ''
+    elif len(parts) == 1:
+        # Only one name part, treat as surname
+        return '/' + parts[0] + '/'
+    else:
+        # Last part is surname, rest are given names
+        given_names = ' '.join(parts[:-1])
+        surname = parts[-1]
+        return given_names + ' /' + surname + '/'
 
 
 def generate_GEDCOM(person_list):
@@ -78,7 +107,7 @@ def generate_GEDCOM(person_list):
     for _person in person_list:
         print(_person.name, _person.id, _person.birthDate, _person.birthPlace,_person.deathDate, _person.deathPlace)
         output_string += "0 @I" + str(_person.id) + "@ INDI\n"
-        output_string += "1 NAME " + str(transform_name(_person.name)) + '/\n'
+        output_string += "1 NAME " + str(transform_name(_person.name)) + '\n'
     output_string += '''0 @U1@ SUBM
 1 NAME Submitter
 0 TRLR'''
